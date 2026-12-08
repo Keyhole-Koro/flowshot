@@ -33,7 +33,8 @@
     "node": ">=20"
   },
   "peerDependencies": {
-    "playwright": ">=1.40"
+    "playwright": ">=1.40",
+    "@keyhole-koro/reelshot": ">=0.2.0"
   },
   "keywords": [
     "playwright",
@@ -60,5 +61,10 @@
   "types": "./dist/index.d.ts",
   "publishConfig": {
     "access": "public"
+  },
+  "peerDependenciesMeta": {
+    "@keyhole-koro/reelshot": {
+      "optional": true
+    }
   }
 }

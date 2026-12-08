@@ -58,12 +58,26 @@ interface ViewerFlowStatus {
   failures: number;
 }
 
+interface ViewerReel {
+  scenario: string;
+  flow: string;
+  viewport: string;
+  ok: boolean;
+  error?: string;
+  duration: number;
+  files: { video?: string; poster?: string; sheet?: string; timeline: string; report: string };
+  steps: Record<string, number>;
+  warnings: string[];
+  recordedAt: string;
+}
+
 interface ViewerData {
   flows: ViewerFlow[];
   viewports: Array<{ name: string; width: number; height: number; label: string }>;
   captures: ViewerCapture[];
   diffResults: ViewerDiffResult[];
   flowStatuses: Record<string, ViewerFlowStatus>;
+  reels: ViewerReel[];
   labels: Record<string, string>;
   generatedAt: string;
 }
