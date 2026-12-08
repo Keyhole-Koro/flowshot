@@ -172,6 +172,7 @@ it read the results.
 | `flowshot-scenario` | a screen, route, modal or error state was added or renamed | “Add the new billing error to the captures.” |
 | `flowshot-triage` | a run fails or a capture shows the wrong screen | “flowshot run fails on the dashboard scenario.” |
 | `flowshot-coverage` | you ask what the captures miss | “Which screens aren’t captured yet?” |
+| `flowshot-reel` | you ask for a video of a flow | “Make a video of the password reset.” |
 
 ### Tell it about your project
 
@@ -421,7 +422,7 @@ defineScenario({
   // Declarative alternative to capture(): one shared page, one node per step.
   page,             // options for that page, or ({ state }) => options (e.g. cookies)
   async prepare(page, ctx) {},                     // route mocks etc. before the first step
-  steps: [ { id, title, condition, goto, act, waitFor, image, from, via, viewports, note, x, y } ],
+  steps: [ { id, title, condition, goto, act, waitFor, image, from, via, viewports, note, x, y, say, reel } ],
   flow,             // overrides for the generated flow (title, description, diagramHeight, viewports)
 });
 ```
@@ -475,6 +476,8 @@ output/captures/
   .previous/             # the versions overwritten by the last run (for `diff`)
   .diff/                 # results.json + highlight images written by `diff`
   .inspect/              # crops and tiles written by `inspect`
+  reels.json             # videos recorded by `reel`
+  reels/<scenario>/<viewport>/  # video.mp4, poster.jpg, sheet.png, stills/, timeline.json, report.json
 ```
 
 `run --only <id> [--viewport v]` replaces only the matching entries in the
@@ -516,6 +519,37 @@ No dependencies: the PNG codec is built in.
 Writes crops or overlapping tiles of a capture under `.inspect/` so an agent
 that reads images can look at a 390×8000 page piece by piece. `<capture>` is
 an id (`app/billing/01_overview`), a viewport path, or a `.diff/…` path.
+
+### reel
+
+`flowshot reel [--only <id,...>] [--viewport <v,...>] [--keep-raw] [--no-viewer] [--json]`
+
+Records a video of each scenario written with `steps`, with
+[reelshot](https://github.com/Keyhole-Koro/reelshot)
+(`npm install -D @keyhole-koro/reelshot`; it needs ffmpeg with an H.264
+encoder). It uses the same config, `setup`, `page` options (cookies) and
+`prepare` as `run`, so whatever signs in for screenshots signs in for videos.
+Each step is a chapter; its caption is `say`, else `via`, `condition` or
+`title` (`say: ""` for none). The caption shows, the step's `act` runs, and
+the video waits until the caption is read and the result is seen. A plain
+Playwright click shows as a ring where it presses; for a pointer that glides
+to its target, give the step a `reel`, which runs instead of `act` in videos
+only:
+
+```ts
+{ id: "panel", title: "Panel", via: "Open the panel", say: "Open the help panel",
+  act: async (page) => { await page.getByTestId("help").click(); },
+  reel: async (r) => { await r.click(r.page.getByTestId("help")); },
+  waitFor: "help-panel", image: "help/02_panel.png" },
+```
+
+Takes go to `reels/<scenario>/<viewport>/` and are listed in `reels.json`.
+The viewer gets a **Video** view on those flows: the video, its steps with
+their times and the flow diagram; a step or a node jumps the video there. An
+agent cannot watch the video, so it reads `sheet.png` (a still per caption,
+with its time and step) and the warnings (nothing moved for a long time, page
+errors, a step that failed). Takes are recorded one at a time and take as long
+as they play; scenarios that write their own `capture()` are not recorded.
 
 ## Releasing
 

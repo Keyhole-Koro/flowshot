@@ -6,7 +6,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readDiffReport } from "../diff.js";
 import { MANIFEST_FILE, readManifest } from "../manifest.js";
-import type { CaptureEntry, Config, DiffResult, Flow, Logger, Manifest, Scenario, ViewerLabels } from "../types.js";
+import { readReels } from "../reel.js";
+import type { CaptureEntry, Config, DiffResult, Flow, Logger, Manifest, ReelEntry, Scenario, ViewerLabels } from "../types.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -49,6 +50,10 @@ const DEFAULT_LABELS: ViewerLabels = {
   unassigned: "Other captures",
   unassignedDescription: "Captures that no flow references.",
   generatedAt: "Generated",
+  viewVideo: "Video",
+  noVideo: "No video of this flow at this viewport yet. Record one with {command}",
+  contactSheet: "Contact sheet",
+  videoFailed: "The recording stopped: {error}",
 };
 
 /** Injected into the page as `DATA`; mirrored in client-globals.d.ts. */
@@ -58,6 +63,8 @@ export interface ViewerData {
   captures: CaptureEntry[];
   diffResults: DiffResult[];
   flowStatuses: Record<string, ViewerFlowStatus>;
+  /** Videos of flows (`flowshot reel`), from reels.json. */
+  reels: ReelEntry[];
   labels: ViewerLabels;
   generatedAt: string;
 }
@@ -182,6 +189,7 @@ export async function buildViewer({ scenarios, config, log }: BuildViewerInput):
     captures: manifest.captures,
     diffResults,
     flowStatuses,
+    reels: ((await readReels(config.outDir))?.takes ?? []).filter((take) => flows.some((flow) => flow.id === take.flow)),
     labels,
     generatedAt: manifest.generatedAt,
   };
@@ -210,6 +218,7 @@ export async function buildViewer({ scenarios, config, log }: BuildViewerInput):
     .replaceAll("{{labels.viewDiagram}}", escapeHtml(labels.viewDiagram))
     .replaceAll("{{labels.viewGrid}}", escapeHtml(labels.viewGrid))
     .replaceAll("{{labels.viewCompare}}", escapeHtml(labels.viewCompare))
+    .replaceAll("{{labels.viewVideo}}", escapeHtml(labels.viewVideo))
     .replaceAll("{{labels.fullFlow}}", escapeHtml(labels.fullFlow))
     .replaceAll("{{labels.searchPlaceholder}}", escapeHtml(labels.searchPlaceholder))
     .replaceAll("{{labels.copyLink}}", escapeHtml(labels.copyLink))

@@ -9,6 +9,7 @@ import { loadConfig, parseConcurrency } from "./config.js";
 import { DIFF_DIR, PREVIOUS_DIR, diffCaptures, listPngs, tile, writeDiffReport } from "./diff.js";
 import { MANIFEST_FILE, readManifest } from "./manifest.js";
 import { crop, readPng, writePng } from "./png.js";
+import { recordReels, shown } from "./reel.js";
 import { runScenarios } from "./runner.js";
 import { loadScenarios } from "./scenario.js";
 import type { Config, DiffResult, Logger } from "./types.js";
@@ -18,6 +19,8 @@ const HELP = `flowshot — scenario-driven screenshot capture and flow viewer
 
 Usage:
   flowshot run     [--only <id,...>] [--viewport <name,...>] [--concurrency <auto|n>] [--fail-fast] [--no-viewer] [--json]
+  flowshot reel    [--only <id,...>] [--viewport <name,...>] [--keep-raw] [--no-viewer] [--json]
+                                        Record a video of each scenario written with steps (needs @keyhole-koro/reelshot and ffmpeg)
   flowshot viewer                       Rebuild index.html from manifest.json
   flowshot list    [--json]             List scenarios, viewports and captures
   flowshot lint    [--json]             Check flows against captures and scenario ids
@@ -47,6 +50,7 @@ const OPTIONS = {
   viewport: { type: "string" },
   "fail-fast": { type: "boolean", default: false },
   "no-viewer": { type: "boolean", default: false },
+  "keep-raw": { type: "boolean", default: false },
   against: { type: "string" },
   threshold: { type: "string" },
   crop: { type: "string" },
@@ -109,6 +113,35 @@ async function commandRun(config: Config, values: Values, log: Logger): Promise<
     for (const failure of failures) log.error(`FAILED ${failure.message}`);
   }
   if (failures.length) process.exitCode = 1;
+}
+
+async function commandReel(config: Config, values: Values, log: Logger): Promise<void> {
+  const scenarios = await loadScenarios(config);
+  const { takes, file } = await recordReels(scenarios, config, {
+    only: list(values.only),
+    viewports: list(values.viewport),
+    keepRaw: values["keep-raw"],
+    log,
+  });
+  let viewer: string | null = null;
+  if (!values["no-viewer"]) {
+    if (await readManifest(config.outDir)) viewer = (await buildViewer({ scenarios, config, log })).output;
+    else log.info(`no ${MANIFEST_FILE} yet: run \`flowshot run\` to see the videos in the viewer`);
+  }
+  const summary = {
+    outDir: config.outDir,
+    reels: file,
+    viewer,
+    takes: takes.map((take) => ({ scenario: take.scenario, viewport: take.viewport, ok: take.ok, error: take.error ?? null, duration: take.duration, video: take.files.video ?? null, sheet: take.files.sheet ?? null, warnings: take.warnings })),
+  };
+  if (values.json) {
+    console.log(JSON.stringify(summary, null, 2));
+  } else {
+    const failed = takes.filter((take) => !take.ok);
+    log.info(`\n${takes.length - failed.length} of ${takes.length} recorded → ${shown(file)}`);
+    for (const take of failed) log.error(`FAILED ${take.scenario} (${take.viewport}): ${take.error ?? "no video"}`);
+  }
+  if (takes.some((take) => !take.ok)) process.exitCode = 1;
 }
 
 async function commandViewer(config: Config, log: Logger): Promise<void> {
@@ -410,6 +443,8 @@ export async function main(argv: string[]): Promise<void> {
   switch (command) {
     case "run":
       return commandRun(config, values, log);
+    case "reel":
+      return commandReel(config, values, log);
     case "viewer":
       return commandViewer(config, log);
     case "list":

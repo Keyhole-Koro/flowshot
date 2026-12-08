@@ -27,7 +27,7 @@
         </div>
         <div class="toggles">
           <button class="utility-button" type="button" id="flow-map-toggle" aria-pressed="false" title="{{labels.fullFlow}} (G)">{{labels.fullFlow}}</button>
-          <div class="toggle" role="group" aria-label="{{labels.viewMode}}"><button type="button" data-view="diagram" aria-pressed="true">{{labels.viewDiagram}}</button><button type="button" data-view="grid" aria-pressed="false">{{labels.viewGrid}}</button><button type="button" data-view="compare" aria-pressed="false">{{labels.viewCompare}}</button></div>
+          <div class="toggle" role="group" aria-label="{{labels.viewMode}}"><button type="button" data-view="diagram" aria-pressed="true">{{labels.viewDiagram}}</button><button type="button" data-view="grid" aria-pressed="false">{{labels.viewGrid}}</button><button type="button" data-view="compare" aria-pressed="false">{{labels.viewCompare}}</button><button type="button" data-view="video" aria-pressed="false" disabled>{{labels.viewVideo}}</button></div>
           <div class="toggle viewport-toggle" role="group" aria-label="{{labels.viewportsLabel}}">{{viewportButtons}}</div>
         </div>
       </div>
@@ -39,10 +39,10 @@
           <button type="button" id="next-change">{{labels.nextChange}} →</button>
         </div>
       </section>
-      <div id="diagram-view">
       <section class="diagram-wrap" id="diagram-wrap" aria-label="{{labels.diagram}}" hidden>
         <div class="diagram" id="diagram"></div>
       </section>
+      <div id="diagram-view">
       <section class="detail">
         <div class="preview" id="preview"></div>
         <aside class="metadata">
@@ -60,6 +60,7 @@
       </div>
       <section class="grid" id="grid-view" aria-label="{{labels.viewGrid}}" hidden></section>
       <section class="compare" id="compare-view" aria-label="{{labels.viewCompare}}" hidden></section>
+      <section class="video-view" id="video-view" aria-label="{{labels.viewVideo}}" hidden></section>
     </main>
   </div>
   <script>

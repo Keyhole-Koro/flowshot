@@ -61,7 +61,7 @@ async function keepPrevious(config: Config, file: string, backedUp: Set<string>)
   await copyFile(file, previous);
 }
 
-interface ContextInput<State> {
+export interface ContextInput<State> {
   browser: Browser;
   config: Config;
   scenario: Scenario<State>;
@@ -70,15 +70,17 @@ interface ContextInput<State> {
   log: Logger;
   captures: CaptureEntry[];
   backedUp: Set<string>;
+  /** Replaces `shoot` (videos take no screenshots). */
+  shoot?: CaptureContext<State>["shoot"];
 }
 
-type TrackedContext<State> = CaptureContext<State> & { closeAll(): Promise<void> };
+export type TrackedContext<State> = CaptureContext<State> & { closeAll(): Promise<void> };
 
 /**
  * Build the helper object handed to `capture()` for one scenario × viewport.
  * It tracks contexts and last navigated URLs so failures can be explained.
  */
-function createCaptureContext<State>({ browser, config, scenario, viewport, state, log, captures, backedUp }: ContextInput<State>): TrackedContext<State> {
+export function createCaptureContext<State>({ browser, config, scenario, viewport, state, log, captures, backedUp, shoot }: ContextInput<State>): TrackedContext<State> {
   const contexts = new Set<BrowserContext>();
   let lastUrl: string | null = null;
 
@@ -153,10 +155,11 @@ function createCaptureContext<State>({ browser, config, scenario, viewport, stat
       contexts.clear();
     },
   };
+  if (shoot) ctx.shoot = shoot;
   return ctx;
 }
 
-async function warmUp(browser: Browser, config: Config, log: Logger): Promise<void> {
+export async function warmUp(browser: Browser, config: Config, log: Logger): Promise<void> {
   if (!config.warmUp?.length) return;
   log.info(`warming up ${config.warmUp.length} route(s)...`);
   const context = await browser.newContext();

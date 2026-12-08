@@ -46,6 +46,9 @@ export default defineScenario({
   clicks/fills; `waitFor` is a test id or `(page, ctx) => …`; `image` is the
   capture path **without** the viewport prefix. A step without `image` is a
   transition-only node — give it a `note`.
+- For videos (`flowshot reel`, see the flowshot-reel skill): `say` is the
+  step's caption (default `via`, `condition`, `title`); `reel(r, ctx)` runs
+  instead of `act` in videos only, with reelshot's drawn pointer.
 - Edges: default from the previous step; `from: "id"` / `from: ["a", "b"]`
   / `from: null` override; `via` labels the edge.
 - Layout is automatic (columns by depth). Override a node with `x`/`y` (%).

@@ -9,7 +9,7 @@ const firstFlow: ViewerFlow = initialFlow;
 const firstNode: ViewerFlowNode = initialNode;
 const firstViewport = initialViewport;
 
-type ViewMode = "diagram" | "grid" | "compare";
+type ViewMode = "diagram" | "grid" | "compare" | "video";
 type ImageMode = "before" | "after" | "diff";
 
 interface ViewerState {
@@ -48,7 +48,7 @@ function stateFromHash(): ViewerState {
     flow: flow.id,
     viewport,
     node: node?.id ?? firstNode.id,
-    view: requestedView === "grid" || requestedView === "compare" ? requestedView : "diagram",
+    view: requestedView === "grid" || requestedView === "compare" || requestedView === "video" ? requestedView : "diagram",
     image: requestedImage === "before" || requestedImage === "diff" ? requestedImage : "after",
     changedOnly: params.get("filter") === "changed",
     flowMapOpen: params.get("map") === "1",
@@ -75,6 +75,9 @@ const imagePath = (node: ViewerFlowNode, viewport = state.viewport): string | nu
 const hasImage = (node: ViewerFlowNode, viewport = state.viewport): boolean => Boolean(node.image) && captureSet.has(imagePath(node, viewport) ?? "");
 const diffFor = (node: ViewerFlowNode, viewport = state.viewport): ViewerDiffResult | undefined => diffByPath.get(imagePath(node, viewport) ?? "");
 const needsReview = (result: ViewerDiffResult | undefined): boolean => Boolean(result && result.status !== "same");
+const reelFor = (flowId: string, viewport = state.viewport): ViewerReel | undefined => DATA.reels.find((take) => take.flow === flowId && take.viewport === viewport);
+const flowHasVideo = (flowId: string): boolean => DATA.reels.some((take) => take.flow === flowId);
+const clock = (seconds: number): string => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
 function syncHash(): void {
   const params = new URLSearchParams({
@@ -284,6 +287,7 @@ function renderDiagram(): void {
     button.type = "button";
     button.className = classes.join(" ");
     button.setAttribute("aria-pressed", String(node.id === state.node));
+    button.dataset.node = node.id;
     button.style.left = `${node.x}%`;
     button.style.top = `${node.y}%`;
     const title = document.createElement("span");
@@ -293,7 +297,7 @@ function renderDiagram(): void {
     condition.className = "node-condition";
     condition.textContent = node.condition || "";
     button.append(title, condition);
-    button.onclick = () => selectNode(node.id);
+    button.onclick = () => (state.view === "video" ? seekToStep(node.id) : selectNode(node.id));
     root.append(button);
   });
 }
@@ -423,8 +427,138 @@ function renderDetail(): void {
   }
 }
 
+/** Steps of the current flow that are in this take, in the order they play. */
+function stepTimes(take: ViewerReel): Array<{ node: ViewerFlowNode; t: number }> {
+  return currentFlow().nodes
+    .flatMap((node) => (node.id in take.steps ? [{ node, t: take.steps[node.id] as number }] : []))
+    .sort((a, b) => a.t - b.t);
+}
+
+const currentVideo = (): HTMLVideoElement | null => document.getElementById("flow-video") as HTMLVideoElement | null;
+
+/** Marks the step playing now in the step list and the diagram. */
+function markPlaying(): void {
+  const take = reelFor(state.flow);
+  const video = currentVideo();
+  if (!take || !video) return;
+  const steps = stepTimes(take);
+  let playing = steps[0]?.node.id;
+  for (const { node, t } of steps) if (t <= video.currentTime + 0.05) playing = node.id;
+  if (!playing) return;
+  state.node = playing;
+  document.querySelectorAll<HTMLElement>(".video-steps [data-node]").forEach((item) => item.setAttribute("aria-current", String(item.dataset.node === playing)));
+  document.querySelectorAll<HTMLElement>("#diagram .node[data-node]").forEach((item) => item.setAttribute("aria-pressed", String(item.dataset.node === playing)));
+}
+
+function seekToStep(id: string): void {
+  const t = reelFor(state.flow)?.steps[id];
+  const video = currentVideo();
+  if (!video || t === undefined) return;
+  video.currentTime = t;
+  void video.play().catch(() => {});
+  state.node = id;
+  markPlaying();
+  syncHash();
+}
+
+let shownTake = "";
+
+function renderVideo(): void {
+  const root = element("video-view");
+  const flow = currentFlow();
+  const take = reelFor(flow.id);
+  const key = take ? `${take.flow}/${take.viewport}/${take.recordedAt}` : `${flow.id}/${state.viewport}/-`;
+  // Re-rendering (a hash change, a resize) keeps the video where it is.
+  if (key === shownTake && root.childElementCount) {
+    markPlaying();
+    return;
+  }
+  shownTake = key;
+  root.replaceChildren();
+  if (!take) {
+    const other = DATA.reels.find((item) => item.flow === flow.id);
+    const empty = document.createElement("p");
+    empty.className = "empty-preview";
+    empty.textContent = label("noVideo").replace("{command}", `npx flowshot reel --only ${other?.scenario ?? flow.id} --viewport ${state.viewport}`);
+    root.append(empty);
+    return;
+  }
+  const player = document.createElement("div");
+  player.className = "video-player";
+  if (take.files.video) {
+    const viewport = DATA.viewports.find((item) => item.name === take.viewport);
+    const video = document.createElement("video");
+    video.id = "flow-video";
+    video.controls = true;
+    video.playsInline = true;
+    video.preload = "metadata";
+    if (viewport) {
+      video.width = viewport.width;
+      video.height = viewport.height;
+    }
+    if (take.files.poster) video.poster = take.files.poster;
+    video.src = take.files.video;
+    video.addEventListener("timeupdate", markPlaying);
+    video.addEventListener("seeked", markPlaying);
+    // A link to a step (#...&node=x&view=video) opens the video there.
+    const start = take.steps[state.node];
+    video.addEventListener("loadedmetadata", () => {
+      if (start !== undefined && start > 0.3) video.currentTime = start;
+    }, { once: true });
+    player.append(video);
+  }
+  if (!take.ok) {
+    const error = document.createElement("p");
+    error.className = "video-error";
+    error.textContent = label("videoFailed").replace("{error}", take.error ?? "");
+    player.append(error);
+  }
+  if (take.warnings.length) {
+    const warnings = document.createElement("ul");
+    warnings.className = "video-warnings";
+    for (const warning of take.warnings) {
+      const item = document.createElement("li");
+      item.textContent = warning;
+      warnings.append(item);
+    }
+    player.append(warnings);
+  }
+  const files = document.createElement("p");
+  files.className = "video-files";
+  for (const [text, href] of [[label("contactSheet"), take.files.sheet], ["timeline.json", take.files.timeline]] as const) {
+    if (!href) continue;
+    const link = document.createElement("a");
+    link.href = href;
+    link.target = "_blank";
+    link.rel = "noreferrer";
+    link.textContent = text;
+    files.append(link);
+  }
+  player.append(files);
+
+  const steps = document.createElement("ol");
+  steps.className = "video-steps";
+  for (const { node, t } of stepTimes(take)) {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.node = node.id;
+    const time = document.createElement("span");
+    time.className = "video-time";
+    time.textContent = clock(t);
+    const title = document.createElement("span");
+    title.textContent = node.title;
+    button.append(time, title);
+    button.onclick = () => seekToStep(node.id);
+    item.append(button);
+    steps.append(item);
+  }
+  root.append(player, steps);
+  markPlaying();
+}
+
 function setView(view: string): void {
-  state.view = view === "grid" || view === "compare" ? view : "diagram";
+  state.view = view === "grid" || view === "compare" || view === "video" ? view : "diagram";
   if (state.view !== "diagram") state.flowMapOpen = false;
   commit();
 }
@@ -586,22 +720,29 @@ function render(): void {
     button.disabled = !allowed.includes(name);
     button.setAttribute("aria-pressed", String(name === state.viewport));
   });
+  const videoButton = document.querySelector<HTMLButtonElement>("[data-view=\"video\"]");
+  if (videoButton) videoButton.disabled = !flowHasVideo(flow.id);
+  if (state.view === "video" && !flowHasVideo(flow.id)) state.view = "diagram";
   document.querySelectorAll<HTMLButtonElement>("[data-view]").forEach((button) => {
     button.setAttribute("aria-pressed", String(button.dataset.view === state.view));
   });
   const flowMapToggle = element("flow-map-toggle");
   flowMapToggle.setAttribute("aria-pressed", String(state.flowMapOpen));
-  element("diagram-wrap").hidden = state.view !== "diagram" || !state.flowMapOpen;
+  element("diagram-wrap").hidden = !(state.view === "video" || (state.view === "diagram" && state.flowMapOpen));
   element("diagram-view").hidden = state.view !== "diagram";
   element("grid-view").hidden = state.view !== "grid";
   element("compare-view").hidden = state.view !== "compare";
+  element("video-view").hidden = state.view !== "video";
   renderNavigation();
   renderHealthSummary();
   renderReviewBar();
   renderSearchResults();
   if (state.view === "grid") renderGrid();
   else if (state.view === "compare") renderCompare();
-  else {
+  else if (state.view === "video") {
+    renderDiagram();
+    renderVideo();
+  } else {
     if (state.flowMapOpen) renderDiagram();
     renderDetail();
   }
@@ -613,6 +754,14 @@ function commit(): void {
 }
 
 function moveNode(delta: number): void {
+  if (state.view === "video") {
+    const take = reelFor(state.flow);
+    const steps = take ? stepTimes(take) : [];
+    const index = steps.findIndex((step) => step.node.id === state.node);
+    const next = steps[Math.max(0, Math.min(steps.length - 1, index < 0 ? 0 : index + delta))];
+    if (next) seekToStep(next.node.id);
+    return;
+  }
   const nodes = currentFlow().nodes.filter((node) => node.image).filter((node) => !state.changedOnly || needsReview(diffFor(node)));
   if (!nodes.length) return;
   const index = nodes.findIndex((node) => node.id === state.node);
@@ -653,7 +802,8 @@ element("flow-map-toggle").onclick = toggleFlowMap;
 element("search-input").addEventListener("input", renderSearchResults);
 window.addEventListener("keydown", (event) => {
   const target = event.target;
-  const typing = target instanceof HTMLElement && (target.matches("input, textarea, select") || target.isContentEditable);
+  // A focused video keeps its own keys (arrows seek, space plays).
+  const typing = target instanceof HTMLElement && (target.matches("input, textarea, select, video") || target.isContentEditable);
   if (event.key === "/" && !typing) {
     event.preventDefault();
     (element("search-input") as HTMLInputElement).focus();
@@ -677,7 +827,10 @@ window.addEventListener("keydown", (event) => {
   }
 });
 window.addEventListener("resize", () => {
-  if (state.view === "diagram" && state.flowMapOpen) renderDiagram();
+  if ((state.view === "diagram" && state.flowMapOpen) || state.view === "video") {
+    renderDiagram();
+    markPlaying();
+  }
 });
 window.addEventListener("hashchange", () => {
   Object.assign(state, stateFromHash());
