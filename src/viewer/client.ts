@@ -436,18 +436,30 @@ function stepTimes(take: ViewerReel): Array<{ node: ViewerFlowNode; t: number }>
 
 const currentVideo = (): HTMLVideoElement | null => document.getElementById("flow-video") as HTMLVideoElement | null;
 
-/** Marks the step playing now in the step list and the diagram. */
-function markPlaying(): void {
-  const take = reelFor(state.flow);
-  const video = currentVideo();
-  if (!take || !video) return;
+/** The step of this take that is on screen at the video's current time. */
+function stepPlaying(take: ViewerReel, video: HTMLVideoElement): string | undefined {
   const steps = stepTimes(take);
   let playing = steps[0]?.node.id;
   for (const { node, t } of steps) if (t <= video.currentTime + 0.05) playing = node.id;
+  return playing;
+}
+
+/** Marks a step in the step list and the diagram. */
+function highlight(id: string | undefined): void {
+  document.querySelectorAll<HTMLElement>(".video-steps [data-node]").forEach((item) => item.setAttribute("aria-current", String(item.dataset.node === id)));
+  document.querySelectorAll<HTMLElement>("#diagram .node[data-node]").forEach((item) => item.setAttribute("aria-pressed", String(item.dataset.node === id)));
+}
+
+/** Follows the video: the step playing becomes the selected one. Only while the video view is open. */
+function markPlaying(): void {
+  if (state.view !== "video") return;
+  const take = reelFor(state.flow);
+  const video = currentVideo();
+  if (!take || !video) return;
+  const playing = stepPlaying(take, video);
   if (!playing) return;
   state.node = playing;
-  document.querySelectorAll<HTMLElement>(".video-steps [data-node]").forEach((item) => item.setAttribute("aria-current", String(item.dataset.node === playing)));
-  document.querySelectorAll<HTMLElement>("#diagram .node[data-node]").forEach((item) => item.setAttribute("aria-pressed", String(item.dataset.node === playing)));
+  highlight(playing);
 }
 
 function seekToStep(id: string): void {
@@ -457,7 +469,7 @@ function seekToStep(id: string): void {
   video.currentTime = t;
   void video.play().catch(() => {});
   state.node = id;
-  markPlaying();
+  highlight(id);
   syncHash();
 }
 
@@ -468,9 +480,12 @@ function renderVideo(): void {
   const flow = currentFlow();
   const take = reelFor(flow.id);
   const key = take ? `${take.flow}/${take.viewport}/${take.recordedAt}` : `${flow.id}/${state.viewport}/-`;
-  // Re-rendering (a hash change, a resize) keeps the video where it is.
+  // Re-rendering keeps the video where it is, unless another of its steps was asked for (a link).
   if (key === shownTake && root.childElementCount) {
-    markPlaying();
+    const video = currentVideo();
+    const asked = take?.steps[state.node];
+    if (take && video && asked !== undefined && stepPlaying(take, video) !== state.node) video.currentTime = asked;
+    highlight(take && take.steps[state.node] !== undefined ? state.node : undefined);
     return;
   }
   shownTake = key;
@@ -500,6 +515,10 @@ function renderVideo(): void {
     video.src = take.files.video;
     video.addEventListener("timeupdate", markPlaying);
     video.addEventListener("seeked", markPlaying);
+    // A paused video can be linked to: the address names its step.
+    video.addEventListener("pause", () => {
+      if (state.view === "video") syncHash();
+    });
     // A link to a step (#...&node=x&view=video) opens the video there.
     const start = take.steps[state.node];
     video.addEventListener("loadedmetadata", () => {
@@ -554,7 +573,8 @@ function renderVideo(): void {
     steps.append(item);
   }
   root.append(player, steps);
-  markPlaying();
+  // The video has not started: mark the step asked for (a link), without moving it.
+  highlight(take.steps[state.node] !== undefined ? state.node : stepTimes(take)[0]?.node.id);
 }
 
 function setView(view: string): void {
@@ -733,6 +753,8 @@ function render(): void {
   element("grid-view").hidden = state.view !== "grid";
   element("compare-view").hidden = state.view !== "compare";
   element("video-view").hidden = state.view !== "video";
+  // Out of the video view, the video stops (and stops choosing the selected step).
+  if (state.view !== "video") currentVideo()?.pause();
   renderNavigation();
   renderHealthSummary();
   renderReviewBar();

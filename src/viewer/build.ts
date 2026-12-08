@@ -87,6 +87,21 @@ function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] ?? char);
 }
 
+/**
+ * The takes the viewer can show: of scenarios and flows that still exist, and for each flow and
+ * viewport only the newest (a renamed scenario may have left an older take of the same flow).
+ */
+export function viewerReels(takes: ReelEntry[], scenarios: Scenario[], flows: Flow[]): ReelEntry[] {
+  const newest = new Map<string, ReelEntry>();
+  for (const take of takes) {
+    if (!scenarios.some((scenario) => scenario.id === take.scenario) || !flows.some((flow) => flow.id === take.flow)) continue;
+    const key = `${take.flow}/${take.viewport}`;
+    const seen = newest.get(key);
+    if (!seen || seen.recordedAt < take.recordedAt) newest.set(key, take);
+  }
+  return [...newest.values()];
+}
+
 /** Flows declared by scenarios, in scenario order. */
 export function collectFlows(scenarios: Scenario[]): Flow[] {
   const flows: Flow[] = [];
@@ -189,7 +204,7 @@ export async function buildViewer({ scenarios, config, log }: BuildViewerInput):
     captures: manifest.captures,
     diffResults,
     flowStatuses,
-    reels: ((await readReels(config.outDir))?.takes ?? []).filter((take) => flows.some((flow) => flow.id === take.flow)),
+    reels: viewerReels((await readReels(config.outDir))?.takes ?? [], scenarios, flows),
     labels,
     generatedAt: manifest.generatedAt,
   };

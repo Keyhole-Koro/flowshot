@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { defineScenario } from "../dist/index.js";
 import { captionFor, playSteps, readReels, stepsToPlay, writeReels } from "../dist/reel.js";
-import { buildViewer } from "../dist/viewer/build.js";
+import { buildViewer, viewerReels } from "../dist/viewer/build.js";
 import { serveExample } from "../example/serve.ts";
 import type { Config, ReelEntry, ReelScript, Step } from "../src/types.ts";
 
@@ -89,8 +89,9 @@ test("steps play in order: a chapter each, the caption before the action, a paus
   const config = { settleMs: 0, beforeShoot: async (_page: unknown, info: { path: string }) => void calls.push(`ready ${info.path}`) } as unknown as Pick<Config, "settleMs" | "beforeShoot">;
   await playSteps(fakeReel(calls), steps, ctx, config);
   assert.deepEqual(calls, [
-    "chapter home",
+    "clear",
     "goto http://app/ (networkidle)",
+    "chapter home",
     "ready a.png",
     'say "Landing page"',
     "chapter open",
@@ -104,14 +105,32 @@ test("steps play in order: a chapter each, the caption before the action, a paus
     "r.click #x",
     "ready c.png",
     "pause 1200",
-    "chapter quiet",
+    "clear",
     "goto http://app/items/x7 (networkidle)",
+    "chapter quiet",
     "ready e.png",
     "clear",
     "pause 1200",
     "pause 600",
     "clear",
   ]);
+});
+
+test("a step that fails is named in the error", async () => {
+  const ctx = {
+    viewport: { name: "pc", width: 800, height: 600 },
+    state: undefined,
+    url: (pathname: string) => `http://app${pathname}`,
+    log: { info() {}, warn() {}, error() {} },
+    scenario: { id: "demo" },
+  } as unknown as Parameters<typeof playSteps<unknown>>[2];
+  const steps: Step<unknown>[] = [
+    { id: "home", title: "Home", goto: "/", image: "a.png" },
+    { id: "open", title: "Panel", via: "Open", act: async () => { throw new Error("locator.click: Timeout 30000ms exceeded.\nCall log: ..."); }, image: "b.png" },
+  ];
+  await assert.rejects(playSteps(fakeReel([]), steps, ctx, { settleMs: 0, beforeShoot: null } as unknown as Pick<Config, "settleMs" | "beforeShoot">), {
+    message: 'Step "open" failed: locator.click: Timeout 30000ms exceeded.',
+  });
 });
 
 const take = (scenario: string, viewport: string, steps: Record<string, number> = {}): ReelEntry => ({
@@ -137,6 +156,17 @@ test("reels.json keeps other takes and replaces the same scenario and viewport",
   } finally {
     await rm(outDir, { recursive: true, force: true });
   }
+});
+
+test("the viewer shows the newest take of each flow and viewport, of scenarios that still exist", () => {
+  const flows = [{ id: "tour", title: "Tour", nodes: [{ id: "a", title: "A", x: 50, y: 50 }] }];
+  const scenarios = [defineScenario({ id: "tour-2", title: "Tour", flow: { id: "tour" }, steps: [{ id: "a", title: "A", goto: "/" }] })];
+  const old = { ...take("tour", "pc"), recordedAt: "2026-12-01T00:00:00.000Z" };
+  const renamed = { ...take("tour-2", "pc"), flow: "tour", recordedAt: "2026-12-02T00:00:00.000Z" };
+  const older = { ...take("tour-2", "mobile"), flow: "tour", recordedAt: "2026-11-30T00:00:00.000Z" };
+  const gone = { ...take("other", "pc"), flow: "other" };
+  const shown = viewerReels([old, renamed, older, gone], scenarios as never, flows as never);
+  assert.deepEqual(shown.map((entry) => `${entry.scenario}/${entry.viewport}`), ["tour-2/pc", "tour-2/mobile"]);
 });
 
 test("viewer: a flow with a video gets the Video view, its steps and the diagram", async () => {
@@ -171,6 +201,18 @@ test("viewer: a flow with a video gets the Video view, its steps and the diagram
       assert.deepEqual(await page.locator(".video-steps .video-time").allInnerTexts(), ["0:00", "0:03"]);
       assert.deepEqual(await page.locator(".video-steps button span:last-child").allInnerTexts(), ["Start", "Next"]);
       assert.equal(await page.locator(".video-files a").first().getAttribute("href"), "reels/tour/pc/sheet.png");
+      // A link to one step of the video keeps that step.
+      url.hash = "flow=tour&node=next&viewport=pc&view=video";
+      await page.goto(url.href);
+      await page.reload();
+      await page.waitForTimeout(200);
+      assert.match(new URL(page.url()).hash, /node=next/);
+      assert.equal(await page.locator('.video-steps [aria-current="true"]').innerText(), "0:03\nNext");
+      // Out of the video view, the video is hidden and paused.
+      await page.locator('[data-view="diagram"]').click();
+      assert.equal(await page.locator("#video-view").isHidden(), true);
+      assert.equal(await page.evaluate("document.querySelector('#flow-video').paused"), true);
+      await page.locator('[data-view="video"]').click();
       // Another viewport has no video yet: the view says how to record it.
       await page.locator('[data-viewport="mobile"]').click();
       assert.match(await page.locator("#video-view").innerText(), /flowshot reel --only tour --viewport mobile/);
@@ -238,6 +280,19 @@ test("flowshot reel records the example: a video whose steps the viewer can jump
       await page.waitForFunction(`Math.abs(document.querySelector("#flow-video").currentTime - ${steps.short}) < 1`);
       assert.match(await page.locator('.video-steps [aria-current="true"]').innerText(), /Password too short/);
       assert.match(new URL(page.url()).hash, /node=short/);
+      // Leaving the video view stops it, and the screen chosen there stays chosen.
+      await page.locator('[data-view="diagram"]').click();
+      await page.locator(".gallery button").filter({ hasText: "Email taken" }).click();
+      await page.waitForTimeout(1200);
+      assert.equal(await page.evaluate("document.querySelector('#flow-video').paused"), true);
+      assert.match(new URL(page.url()).hash, /node=taken/);
+      assert.equal(await page.locator("#node-title").innerText(), "Email taken");
+      // A link straight to a step opens the video there.
+      viewer.hash = "flow=public&node=done&viewport=pc&view=video";
+      await page.goto(viewer.href);
+      await page.reload();
+      await page.waitForFunction(`Math.abs(document.querySelector("#flow-video").currentTime - ${steps.done}) < 0.5`);
+      assert.match(new URL(page.url()).hash, /node=done/);
     } finally {
       await browser.close();
     }

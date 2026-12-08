@@ -31,6 +31,8 @@ export interface ReelshotTake {
 }
 
 export interface Reelshot {
+  /** The H.264 encoder ffmpeg has (reelshot 0.2.0 and later); throws when ffmpeg is missing. */
+  h264Encoder?(): Promise<string | null>;
   recordTake(options: {
     browser: Browser;
     viewport: Viewport;
@@ -86,33 +88,45 @@ export function stepsToPlay<State>(steps: Step<State>[], viewport: string): Step
 export async function playSteps<State>(r: ReelScript, steps: Step<State>[], ctx: CaptureContext<State>, config: Pick<Config, "settleMs" | "beforeShoot">): Promise<void> {
   for (const step of stepsToPlay(steps, ctx.viewport.name)) {
     ctx.log.info(`  step ${step.id}`);
-    await r.chapter(step.title ?? step.id, { id: step.id, card: false });
-    const caption = captionFor(step as Step<unknown>);
-    const acts = Boolean(step.reel || step.act);
-    if (step.goto) {
-      const target = typeof step.goto === "function" ? step.goto(ctx.state, ctx) : step.goto;
-      const { waitUntil = "networkidle", timeout } = step.gotoOptions ?? {};
-      await r.goto(ctx.url(target), { waitUntil, ...(timeout !== undefined ? { timeout } : {}) });
-    }
-    if (acts) {
-      if (caption) await r.say(caption, { wait: LEAD_MS });
-      else await r.clear();
-      if (step.reel) await step.reel(r, ctx);
-      else await step.act?.(r.page, ctx);
-    }
-    if (typeof step.waitFor === "string") await r.page.getByTestId(step.waitFor).waitFor();
-    else if (typeof step.waitFor === "function") await step.waitFor(r.page, ctx);
-    if (step.image && config.beforeShoot) await config.beforeShoot(r.page, { viewport: ctx.viewport, scenario: ctx.scenario.id, path: step.image });
-    await settle(r.page, config.settleMs);
-    if (acts) await r.pause(Math.max(HOLD_MS, caption ? r.readingTime(caption) - LEAD_MS : 0));
-    else if (caption) await r.say(caption);
-    else {
-      await r.clear();
-      await r.pause(HOLD_MS);
+    try {
+      await playStep(r, step, ctx, config);
+    } catch (error) {
+      // Name the step: a failed act or waitFor is otherwise a bare Playwright message.
+      const message = error instanceof Error ? (error.message.split("\n")[0] ?? error.message) : String(error);
+      throw new Error(`Step "${step.id}" failed: ${message}`, { cause: error });
     }
   }
   await r.pause(600);
   await r.clear();
+}
+
+async function playStep<State>(r: ReelScript, step: Step<State>, ctx: CaptureContext<State>, config: Pick<Config, "settleMs" | "beforeShoot">): Promise<void> {
+  const caption = captionFor(step as Step<unknown>);
+  const acts = Boolean(step.reel || step.act);
+  if (step.goto) {
+    // The last step's caption does not follow onto the new page, and the chapter starts on it.
+    await r.clear();
+    const target = typeof step.goto === "function" ? step.goto(ctx.state, ctx) : step.goto;
+    const { waitUntil = "networkidle", timeout } = step.gotoOptions ?? {};
+    await r.goto(ctx.url(target), { waitUntil, ...(timeout !== undefined ? { timeout } : {}) });
+  }
+  await r.chapter(step.title ?? step.id, { id: step.id, card: false });
+  if (acts) {
+    if (caption) await r.say(caption, { wait: LEAD_MS });
+    else await r.clear();
+    if (step.reel) await step.reel(r, ctx);
+    else await step.act?.(r.page, ctx);
+  }
+  if (typeof step.waitFor === "string") await r.page.getByTestId(step.waitFor).waitFor();
+  else if (typeof step.waitFor === "function") await step.waitFor(r.page, ctx);
+  if (step.image && config.beforeShoot) await config.beforeShoot(r.page, { viewport: ctx.viewport, scenario: ctx.scenario.id, path: step.image });
+  await settle(r.page, config.settleMs);
+  if (acts) await r.pause(Math.max(HOLD_MS, caption ? r.readingTime(caption) - LEAD_MS : 0));
+  else if (caption) await r.say(caption);
+  else {
+    await r.clear();
+    await r.pause(HOLD_MS);
+  }
 }
 
 export async function readReels(outDir: string): Promise<ReelsFile | null> {
@@ -252,7 +266,17 @@ export async function recordReels(scenarios: Scenario[], config: Config, options
   }
 
   const reelshot = options.reelshot ?? (await loadReelshot());
+  // Fail before recording anything when the takes could not become videos.
+  if (reelshot.h264Encoder && !(await reelshot.h264Encoder())) {
+    throw new Error("This ffmpeg has no H.264 encoder (libx264 or libopenh264): install a build with one, then record again.");
+  }
   const takes: ReelEntry[] = [];
+  let file = path.join(config.outDir, REELS_FILE);
+  // reels.json follows every take, so a run stopped halfway leaves no stale entries.
+  const keep = async (entry: ReelEntry) => {
+    takes.push(entry);
+    file = await writeReels(config.outDir, [entry]);
+  };
   const browser = await chromium.launch(config.launch);
   try {
     await warmUp(browser, config, log);
@@ -271,11 +295,11 @@ export async function recordReels(scenarios: Scenario[], config: Config, options
       } catch (cause) {
         const message = `setup failed: ${cause instanceof Error ? cause.message : String(cause)}`;
         log.error(`  ${message}`);
-        for (const viewport of viewports) takes.push(failedTake(scenario, viewport, message));
+        for (const viewport of viewports) await keep(failedTake(scenario, viewport, message));
         continue;
       }
       // One take at a time: a video is recorded in real time, and takes side by side stutter.
-      for (const viewport of viewports) takes.push(await recordOne(reelshot, browser, config, scenario, viewport, state, log, options.keepRaw ?? false));
+      for (const viewport of viewports) await keep(await recordOne(reelshot, browser, config, scenario, viewport, state, log, options.keepRaw ?? false));
       if (scenario.teardown) {
         await scenario.teardown({ config, baseUrl: config.baseUrl, state, log }).catch((cause: unknown) => log.warn(`  teardown failed: ${cause instanceof Error ? cause.message : String(cause)}`));
       }
@@ -283,6 +307,5 @@ export async function recordReels(scenarios: Scenario[], config: Config, options
   } finally {
     await browser.close();
   }
-  const file = await writeReels(config.outDir, takes);
   return { takes, file };
 }

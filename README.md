@@ -532,9 +532,9 @@ encoder). It uses the same config, `setup`, `page` options (cookies) and
 Each step is a chapter; its caption is `say`, else `via`, `condition` or
 `title` (`say: ""` for none). The caption shows, the step's `act` runs, and
 the video waits until the caption is read and the result is seen. A plain
-Playwright click shows as a ring where it presses; for a pointer that glides
-to its target, give the step a `reel`, which runs instead of `act` in videos
-only:
+Playwright click on the page shows as a ring where it presses (inside a frame
+it shows nothing); for a pointer that glides to its target, or a click in a
+frame, give the step a `reel`, which runs instead of `act` in videos only:
 
 ```ts
 { id: "panel", title: "Panel", via: "Open the panel", say: "Open the help panel",

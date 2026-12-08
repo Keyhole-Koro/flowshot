@@ -44,9 +44,10 @@ flow: the video, its steps, the diagram; a node jumps the video there).
 
 - Give steps a `say` in the reader's language: what happens and why, not
   the button's name. Keep it under about 70 characters (40 on phones).
-- A plain Playwright click shows as a ring where it presses. For a pointer
-  that glides there, add a `reel` to the step; it runs instead of `act` in
-  videos only, so screenshots do not change:
+- A plain Playwright click shows as a ring where it presses (on the page
+  itself; inside a frame it shows nothing). For a pointer that glides there,
+  or a click inside a frame, add a `reel` to the step; it runs instead of
+  `act` in videos only, so screenshots do not change:
 
   ```ts
   { id: "panel", title: "Panel", via: "Open the panel", say: "Open the help panel",
